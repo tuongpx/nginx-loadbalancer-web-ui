@@ -16,7 +16,7 @@ pipeline {
 
         // Credentials IDs
         K8S_CONFIG_ID = 'k8s-user-creds' 
-        REGISTRY_LOGIN_ID = 'gitlab-registry-login'
+        REGISTRY_LOGIN_ID = 'gitlab-token'
 
         // Updated namespace to be correct
         K8S_NAMESPACE = 'nlb-tool'
