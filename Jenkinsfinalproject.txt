@@ -128,10 +128,10 @@ pipeline {
                     passwordVariable: 'GH_TOKEN'
                 )]) {
                     sh """
-                      git clone https://${GH_USER}:${GH_TOKEN}@github.com/org/app-prod-config.git
-                      cd app-prod-config
-                      sed -i 's|tag:.*|tag: ${DOCKER_TAG}|' values-prod.yaml
-                      git add values-prod.yaml
+                      git clone https://${GH_USER}:${GH_TOKEN}@github.com/tuongpx/app-prod.git
+                      cd app-prod
+                      sed -i 's|tag:.*|tag: ${DOCKER_TAG}|' helm/values-prod.yaml
+                      git add helm/values-prod.yaml
                       git commit -m "release: promote ${DOCKER_TAG}"
                       git push origin main
                     """
