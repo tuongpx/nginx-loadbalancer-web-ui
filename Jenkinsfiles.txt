@@ -9,14 +9,14 @@ pipeline {
         APP_SERVICE_NAME = "nginx-loadbalancer-tool-svc"
         
         // Public domain for Ingress
-        APP_HOST_URL = "http://nlb.tonytechlab.com" 
+        APP_HOST_URL = "http://nlb.defenselab.info" 
 
         // Image path on the registry
-        APP_IMAGE_NAME = "register.tonytechlab.com/tonytechlab/nginx-loadbalancer-tool"
+        APP_IMAGE_NAME = "register.defenselab.info/master-cicd/nginx-loadbalancer-web-ui"
 
         // Credentials IDs
         K8S_CONFIG_ID = 'k8s-user-creds' 
-        REGISTRY_LOGIN_ID = 'gitlab-registry-login'
+        REGISTRY_LOGIN_ID = 'gitlab-token'
 
         // Updated namespace to be correct
         K8S_NAMESPACE = 'nlb-tool'
@@ -36,7 +36,7 @@ pipeline {
             steps {
                 echo "INFO: Logging into Registry..."
                 withCredentials([usernamePassword(credentialsId: REGISTRY_LOGIN_ID, usernameVariable: 'REG_USER', passwordVariable: 'REG_PASS')]) {
-                    sh "docker login register.tonytechlab.com -u ${REG_USER} -p ${REG_PASS}"
+                    sh "docker login register.defenselab.info -u ${REG_USER} -p ${REG_PASS}"
                 }
                 
                 echo "INFO: Building App image..."
@@ -47,7 +47,7 @@ pipeline {
                 sh "docker push ${APP_IMAGE_NAME}:latest"
 
                 echo "INFO: Logging out from Registry..."
-                sh "docker logout register.tonytechlab.com"
+                sh "docker logout register.defenselab.info"
             }
         }
 

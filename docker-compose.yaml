@@ -4,17 +4,17 @@ services:
   web-ui:
     # Use the image we built in Step 1
     image: nginx-web-ui:latest
-    container_name: nginx-web-ui-110
+    container_name: nginx-web-ui-80
     restart: unless-stopped
     networks:
-      vlan110_net:
+      vlan80_net:
         # Assign the static IP that Tony wants
-        ipv4_address: 192.168.110.225
+        ipv4_address: 192.168.80.225
 
 # Declare the network
 networks:
-  vlan110_net:
+  vlan80_net:
     # Tell compose that this network was created externally
     external: true
     # The name of the network created in Step 3
-    name: VLAN110
+    name: VLAN80

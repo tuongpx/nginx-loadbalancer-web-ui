@@ -3,13 +3,13 @@ pipeline {
     
     environment {
         // Harbor Registry Domain
-        HARBOR_DOMAIN_NAME = "harbor.tonytechlab.com"
+        HARBOR_DOMAIN_NAME = "harbor.defenselab.info"
         
         // Base Image Name (Tag will be appended dynamically during the build process)
-        APP_IMAGE_NAME = "harbor.tonytechlab.com/template-nlb/nginx-loadbalancer-tool"
+        APP_IMAGE_NAME = "harbor.defenselab.info/master-cicd/nginx-loadbalancer-web-ui"
         
         // Jenkins Credentials ID for Harbor Registry
-        REGISTRY_LOGIN_ID = 'harbor-registry-login'
+        REGISTRY_LOGIN_ID = 'jenkins-harbor'
         
         // CRITICAL: Define dynamic Docker Tag based on Jenkins Build Number
         // Example: Build #39 -> DOCKER_TAG = "0.1.39"
@@ -102,7 +102,7 @@ pipeline {
                         
                         // 4. Push the OCI Chart to Harbor
                         echo "INFO: Pushing Helm Chart to OCI Registry..."
-                        sh "helm push ${chartName}-${DOCKER_TAG}.tgz oci://${HARBOR_DOMAIN_NAME}/template-nlb"
+                        sh "helm push ${chartName}-${DOCKER_TAG}.tgz oci://${HARBOR_DOMAIN_NAME}/master-cicd"
                     }
                 }
                 
