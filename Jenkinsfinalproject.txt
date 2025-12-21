@@ -27,10 +27,10 @@ pipeline {
         // AWS ECR (CLOUD)
         // =========================================================
         AWS_REGION  = "ap-southeast-1"
-        ECR_ACCOUNT = "123456789012"          // <-- thay bằng AWS Account thật
-        ECR_REPO    = "nginx-loadbalancer-web-ui"
+        ECR_ACCOUNT = "130618649638"          // <-- thay bằng AWS Account thật
+        ECR_REPO    = "tuongpx-backend"
         ECR_IMAGE   = "${ECR_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO}"
-        AWS_CRED    = "aws-ecr-jenkins"
+        AWS_CRED    = "jenkins-aws"
 
         // =========================================================
         // GITHUB (PROD CONFIG)
