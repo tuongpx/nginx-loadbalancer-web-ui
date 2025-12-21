@@ -27,7 +27,7 @@ pipeline {
         // AWS ECR (CLOUD)
         // =========================================================
         AWS_REGION  = "ap-southeast-1"
-        ECR_ACCOUNT = "130618649638"          // <-- thay bằng AWS Account thật
+        ECR_ACCOUNT = "130618649638"
         ECR_REPO    = "tuongpx-backend"
         ECR_IMAGE   = "${ECR_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO}"
         AWS_CRED    = "jenkins-aws"
@@ -47,108 +47,152 @@ pipeline {
     stages {
 
         // =========================================================
-        // DEV PHASE – LOCAL CI/CD
+        // PHASE 1: DEV & LOCAL
         // =========================================================
-        stage("DEV: Checkout Source Code") {
-            steps {
-                cleanWs()
-                checkout scm
-            }
-        }
+        stage('🟢 PHASE 1: DEV & LOCAL') {
+            stages {
 
-        stage("DEV: Build & Push Image to Harbor") {
-            steps {
-                withCredentials([usernamePassword(
-                    credentialsId: HARBOR_CRED,
-                    usernameVariable: 'REG_USER',
-                    passwordVariable: 'REG_PASS'
-                )]) {
-                    sh """
-                      echo \$REG_PASS | docker login ${HARBOR_DOMAIN} -u \$REG_USER --password-stdin
-                      docker build -f Dockerfile.txt -t ${HARBOR_IMAGE}:${DOCKER_TAG} .
-                      docker push ${HARBOR_IMAGE}:${DOCKER_TAG}
-                      docker logout ${HARBOR_DOMAIN}
-                    """
+                stage('Checkout Source Code') {
+                    steps {
+                        cleanWs()
+                        checkout scm
+                    }
+                }
+
+                stage('Build & Push Image to Harbor') {
+                    steps {
+                        withCredentials([usernamePassword(
+                            credentialsId: HARBOR_CRED,
+                            usernameVariable: 'REG_USER',
+                            passwordVariable: 'REG_PASS'
+                        )]) {
+                            sh '''
+                              set -e
+                              echo "$REG_PASS" | docker login ${HARBOR_DOMAIN} -u "$REG_USER" --password-stdin
+                              docker build -f Dockerfile.txt -t ${HARBOR_IMAGE}:${DOCKER_TAG} .
+                              docker push ${HARBOR_IMAGE}:${DOCKER_TAG}
+                            '''
+                        }
+                    }
+                }
+
+                stage('Update GitOps Local (GitLab → ArgoCD Local)') {
+                    steps {
+                        script {
+                            sh "rm -rf gitops-local"
+                            withCredentials([usernamePassword(
+                                credentialsId: GITLAB_CRED,
+                                usernameVariable: 'GL_USER',
+                                passwordVariable: 'GL_TOKEN'
+                            )]) {
+                                def repoUrl = GITLAB_MANIFEST_REPO.replace("https://", "")
+                                sh "git clone https://${GL_USER}:${GL_TOKEN}@${repoUrl} gitops-local"
+                                dir("gitops-local") {
+                                    sh '''
+                                      set -e
+                                      git config user.email "jenkins@defenselab.info"
+                                      git config user.name  "Jenkins Bot"
+
+                                      sed -i "s|tag:.*|tag: ${DOCKER_TAG}|" helm/values.yaml
+                                      sed -i "s|tag:.*|tag: ${DOCKER_TAG}|" helm/values-dr.yaml
+
+                                      git add helm/values.yaml helm/values-dr.yaml
+                                      git commit -m "dev: deploy ${DOCKER_TAG} to local & DR"
+                                      git push origin main
+                                    '''
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
 
-        stage("DEV: Update GitLab Manifest (Trigger ArgoCD Local)") {
-            steps {
-                withCredentials([usernamePassword(
-                    credentialsId: GITLAB_CRED,
-                    usernameVariable: 'GIT_USER',
-                    passwordVariable: 'GIT_TOKEN'
-                )]) {
-                    sh """
-                      git clone https://${GIT_USER}:${GIT_TOKEN}@${GITLAB_DOMAIN}/master-cicd/app-manifest.git
-                      cd app-manifest
-                      sed -i 's|tag:.*|tag: ${DOCKER_TAG}|' helm/values.yaml
-                      git add helm/values.yaml
-                      git commit -m "dev: update image tag ${DOCKER_TAG}"
-                      git push origin main
-                    """
+        // =========================================================
+        // PHASE 2: QUALITY GATE
+        // =========================================================
+        stage('🛑 PHASE 2: QUALITY GATE') {
+            stages {
+                stage('QC Approval') {
+                    steps {
+                        input message: "QC đã test bản ${DOCKER_TAG} trên Local chưa? Approve để Release."
+                    }
                 }
             }
         }
 
         // =========================================================
-        // QUALITY GATE
+        // PHASE 3: RELEASE & DR
         // =========================================================
-        stage("QUALITY GATE: QC Approval") {
-            steps {
-                input message: "QC APPROVAL REQUIRED for version ${DOCKER_TAG}",
-                      ok: "Approve Release"
-            }
-        }
+        stage('🚀 PHASE 3: RELEASE & DR') {
+            stages {
 
-        // =========================================================
-        // PROMOTION PHASE – CLOUD + DR
-        // =========================================================
-        stage("PROMOTE: Push Image to AWS ECR") {
-            steps {
-                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding',
-                                  credentialsId: AWS_CRED]]) {
-                    sh """
-                      aws ecr get-login-password --region ${AWS_REGION} \
-                        | docker login --username AWS --password-stdin ${ECR_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com
+                stage('Promote Image to AWS ECR') {
+                    steps {
+                        withCredentials([usernamePassword(
+                            credentialsId: AWS_CRED,
+                            usernameVariable: 'AWS_ACCESS_KEY_ID',
+                            passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                        )]) {
+                            sh '''
+                              set -e
+                              export AWS_ACCESS_KEY_ID
+                              export AWS_SECRET_ACCESS_KEY
+                              export AWS_REGION=${AWS_REGION}
 
-                      docker tag ${HARBOR_IMAGE}:${DOCKER_TAG} ${ECR_IMAGE}:${DOCKER_TAG}
-                      docker push ${ECR_IMAGE}:${DOCKER_TAG}
-                    """
+                              aws ecr get-login-password --region ${AWS_REGION} \
+                                | docker login --username AWS --password-stdin ${ECR_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com
+
+                              docker tag ${HARBOR_IMAGE}:${DOCKER_TAG} ${ECR_IMAGE}:${DOCKER_TAG}
+                              docker push ${ECR_IMAGE}:${DOCKER_TAG}
+                            '''
+                        }
+                    }
                 }
-            }
-        }
 
-        stage("PROMOTE: Update GitHub Prod Config (Trigger ArgoCD Cloud)") {
-            steps {
-                withCredentials([usernamePassword(
-                    credentialsId: GITHUB_CRED,
-                    usernameVariable: 'GH_USER',
-                    passwordVariable: 'GH_TOKEN'
-                )]) {
-                    sh """
-                      git clone https://${GH_USER}:${GH_TOKEN}@github.com/tuongpx/app-prod.git
-                      cd app-prod
-                      sed -i 's|tag:.*|tag: ${DOCKER_TAG}|' helm/values-prod.yaml
-                      git add helm/values-prod.yaml
-                      git commit -m "release: promote ${DOCKER_TAG}"
-                      git push origin master
-                    """
+                stage('Deploy Production (GitHub → ArgoCD Cloud → EKS)') {
+                    steps {
+                        script {
+                            sh "rm -rf gitops-prod"
+                            withCredentials([usernamePassword(
+                                credentialsId: GITHUB_CRED,
+                                usernameVariable: 'GH_USER',
+                                passwordVariable: 'GH_TOKEN'
+                            )]) {
+                                def repoUrl = GITHUB_PROD_REPO.replace("https://", "")
+                                sh "git clone https://${GH_USER}:${GH_TOKEN}@${repoUrl} gitops-prod"
+                                dir("gitops-prod") {
+                                    sh '''
+                                      set -e
+                                      git config user.email "jenkins@defenselab.info"
+                                      git config user.name  "Jenkins Bot"
+
+                                      sed -i "s|tag:.*|tag: ${DOCKER_TAG}|" helm/values-prod.yaml
+
+                                      git add helm/values-prod.yaml
+                                      git commit -m "prod: deploy ${DOCKER_TAG} to EKS"
+                                      git push origin main
+                                    '''
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
     post {
+        always {
+            sh "docker logout ${HARBOR_DOMAIN} || true"
+            sh "docker logout || true"
+            cleanWs()
+        }
         success {
-            echo "✅ RELEASE SUCCESS – Version ${DOCKER_TAG}"
-            echo "🏠 ArgoCD Local  → sync GitLab → deploy prod-dr (hot backup)"
-            echo "🌐 ArgoCD Cloud → sync GitHub → deploy EKS"
-            echo "🔧 Jenkins URL  → https://jenkins.defenselab.info"
+            echo "🎉 SUCCESS: Version ${DOCKER_TAG} deployed via GitOps (Local, DR, EKS)"
         }
         failure {
-            echo "❌ PIPELINE FAILED – Please check console log"
+            echo "❌ PIPELINE FAILED – Check console log"
         }
     }
 }
