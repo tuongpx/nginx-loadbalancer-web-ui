@@ -12,7 +12,7 @@ pipeline {
         APP_HOST_URL = "http://nlb.defenselab.info" 
 
         // Image path on the registry
-        APP_IMAGE_NAME = "register.defenselab.info/master-cicd/nginx-loadbalancer-tool"
+        APP_IMAGE_NAME = "register.defenselab.info/master-cicd/nginx-loadbalancer-web-ui"
 
         // Credentials IDs
         K8S_CONFIG_ID = 'k8s-user-creds' 
