@@ -5,7 +5,7 @@ deployment:
 
 image:
   # Image chúng ta đã push lên Harbor (thay vì GitLab registry)
-  repository: harbor.tonytechlab.com/template-nlb/nginx-loadbalancer-tool
+  repository: harbor.defenselab.info/master-cicd/nginx-loadbalancer-tool
   tag: latest # Có thể thay đổi tag này khi deploy
   pullSecretsName: harbor-registry-login # Tên secret đã tạo ở K8s
 
@@ -19,4 +19,4 @@ ingress:
   enabled: true # Bật Ingress
   name: nlb-ingress #
   className: nginx
-  host: "nlb.tonytechlab.com" #
+  host: "nlb.defenselab.info" #
