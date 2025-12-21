@@ -1,0 +1,154 @@
+pipeline {
+    agent any
+
+    environment {
+        // =========================================================
+        // COMMON
+        // =========================================================
+        APP_NAME   = "nginx-loadbalancer-tool"
+        DOCKER_TAG = "0.1.${env.BUILD_NUMBER}"
+
+        // =========================================================
+        // GITLAB (SOURCE + MANIFEST - LOCAL)
+        // =========================================================
+        GITLAB_DOMAIN        = "gitlab.defenselab.info"
+        GITLAB_APP_REPO      = "https://gitlab.defenselab.info/master-cicd/nginx-loadbalancer-web-ui.git"
+        GITLAB_MANIFEST_REPO = "https://gitlab.defenselab.info/master-cicd/app-manifest.git"
+        GITLAB_CRED          = "gitlab-token"
+
+        // =========================================================
+        // HARBOR (LOCAL REGISTRY)
+        // =========================================================
+        HARBOR_DOMAIN = "harbor.defenselab.info"
+        HARBOR_IMAGE  = "harbor.defenselab.info/master-cicd/nginx-loadbalancer-web-ui"
+        HARBOR_CRED   = "jenkins-harbor"
+
+        // =========================================================
+        // AWS ECR (CLOUD)
+        // =========================================================
+        AWS_REGION  = "ap-southeast-1"
+        ECR_ACCOUNT = "123456789012"          // <-- thay bằng AWS Account thật
+        ECR_REPO    = "nginx-loadbalancer-web-ui"
+        ECR_IMAGE   = "${ECR_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO}"
+        AWS_CRED    = "aws-ecr-jenkins"
+
+        // =========================================================
+        // GITHUB (PROD CONFIG)
+        // =========================================================
+        GITHUB_PROD_REPO = "https://github.com/tuongpx/nginx-loadbalancer-web-ui.git"
+        GITHUB_CRED     = "github-token"
+
+        // =========================================================
+        // K8S (FOR EMERGENCY / FUTURE USE)
+        // =========================================================
+        K8S_CONFIG_ID = "jenkins-k8s"
+    }
+
+    stages {
+
+        // =========================================================
+        // DEV PHASE – LOCAL CI/CD
+        // =========================================================
+        stage("DEV: Checkout Source Code") {
+            steps {
+                cleanWs()
+                checkout scm
+            }
+        }
+
+        stage("DEV: Build & Push Image to Harbor") {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: HARBOR_CRED,
+                    usernameVariable: 'REG_USER',
+                    passwordVariable: 'REG_PASS'
+                )]) {
+                    sh """
+                      echo \$REG_PASS | docker login ${HARBOR_DOMAIN} -u \$REG_USER --password-stdin
+                      docker build -f Dockerfile.txt -t ${HARBOR_IMAGE}:${DOCKER_TAG} .
+                      docker push ${HARBOR_IMAGE}:${DOCKER_TAG}
+                      docker logout ${HARBOR_DOMAIN}
+                    """
+                }
+            }
+        }
+
+        stage("DEV: Update GitLab Manifest (Trigger ArgoCD Local)") {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: GITLAB_CRED,
+                    usernameVariable: 'GIT_USER',
+                    passwordVariable: 'GIT_TOKEN'
+                )]) {
+                    sh """
+                      git clone https://${GIT_USER}:${GIT_TOKEN}@${GITLAB_DOMAIN}/master-cicd/app-manifest.git
+                      cd app-manifest
+                      sed -i 's|tag:.*|tag: ${DOCKER_TAG}|' values.yaml
+                      git add values.yaml
+                      git commit -m "dev: update image tag ${DOCKER_TAG}"
+                      git push origin main
+                    """
+                }
+            }
+        }
+
+        // =========================================================
+        // QUALITY GATE
+        // =========================================================
+        stage("QUALITY GATE: QC Approval") {
+            steps {
+                input message: "QC APPROVAL REQUIRED for version ${DOCKER_TAG}",
+                      ok: "Approve Release"
+            }
+        }
+
+        // =========================================================
+        // PROMOTION PHASE – CLOUD + DR
+        // =========================================================
+        stage("PROMOTE: Push Image to AWS ECR") {
+            steps {
+                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding',
+                                  credentialsId: AWS_CRED]]) {
+                    sh """
+                      aws ecr get-login-password --region ${AWS_REGION} \
+                        | docker login --username AWS --password-stdin ${ECR_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com
+
+                      docker tag ${HARBOR_IMAGE}:${DOCKER_TAG} ${ECR_IMAGE}:${DOCKER_TAG}
+                      docker push ${ECR_IMAGE}:${DOCKER_TAG}
+                    """
+                }
+            }
+        }
+
+        stage("PROMOTE: Update GitHub Prod Config (Trigger ArgoCD Cloud)") {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: GITHUB_CRED,
+                    usernameVariable: 'GH_USER',
+                    passwordVariable: 'GH_TOKEN'
+                )]) {
+                    sh """
+                      git clone https://${GH_USER}:${GH_TOKEN}@github.com/org/app-prod-config.git
+                      cd app-prod-config
+                      sed -i 's|tag:.*|tag: ${DOCKER_TAG}|' values-prod.yaml
+                      git add values-prod.yaml
+                      git commit -m "release: promote ${DOCKER_TAG}"
+                      git push origin main
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo "✅ RELEASE SUCCESS – Version ${DOCKER_TAG}"
+            echo "🏠 ArgoCD Local  → sync GitLab → deploy prod-dr (hot backup)"
+            echo "🌐 ArgoCD Cloud → sync GitHub → deploy EKS"
+            echo "🔧 Jenkins URL  → https://jenkins.defenselab.info"
+        }
+        failure {
+            echo "❌ PIPELINE FAILED – Please check console log"
+        }
+    }
+}
