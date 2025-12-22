@@ -1,0 +1,198 @@
+pipeline {
+    agent any
+
+    environment {
+        // =========================================================
+        // COMMON
+        // =========================================================
+        APP_NAME   = "nginx-loadbalancer-tool"
+        DOCKER_TAG = "0.1.${env.BUILD_NUMBER}"
+
+        // =========================================================
+        // GITLAB (SOURCE + MANIFEST - LOCAL)
+        // =========================================================
+        GITLAB_DOMAIN        = "gitlab.defenselab.info"
+        GITLAB_APP_REPO      = "https://gitlab.defenselab.info/master-cicd/nginx-loadbalancer-web-ui.git"
+        GITLAB_MANIFEST_REPO = "https://gitlab.defenselab.info/master-cicd/app-manifest.git"
+        GITLAB_CRED          = "gitlab-token"
+
+        // =========================================================
+        // HARBOR (LOCAL REGISTRY)
+        // =========================================================
+        HARBOR_DOMAIN = "harbor.defenselab.info"
+        HARBOR_IMAGE  = "harbor.defenselab.info/master-cicd/nginx-loadbalancer-web-ui"
+        HARBOR_CRED   = "jenkins-harbor"
+
+        // =========================================================
+        // AWS ECR (CLOUD)
+        // =========================================================
+        AWS_REGION  = "ap-southeast-1"
+        ECR_ACCOUNT = "130618649638"
+        ECR_REPO    = "tuongpx-backend"
+        ECR_IMAGE   = "${ECR_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPO}"
+        AWS_CRED    = "jenkins-aws"
+
+        // =========================================================
+        // GITHUB (PROD CONFIG)
+        // =========================================================
+        GITHUB_PROD_REPO = "https://github.com/tuongpx/nginx-loadbalancer-web-ui.git"
+        GITHUB_CRED     = "github-token"
+
+        // =========================================================
+        // K8S (FOR EMERGENCY / FUTURE USE)
+        // =========================================================
+        K8S_CONFIG_ID = "jenkins-k8s"
+    }
+
+    stages {
+
+        // =========================================================
+        // PHASE 1: DEV & LOCAL
+        // =========================================================
+        stage('🟢 PHASE 1: DEV & LOCAL') {
+            stages {
+
+                stage('Checkout Source Code') {
+                    steps {
+                        cleanWs()
+                        checkout scm
+                    }
+                }
+
+                stage('Build & Push Image to Harbor') {
+                    steps {
+                        withCredentials([usernamePassword(
+                            credentialsId: HARBOR_CRED,
+                            usernameVariable: 'REG_USER',
+                            passwordVariable: 'REG_PASS'
+                        )]) {
+                            sh '''
+                              set -e
+                              echo "$REG_PASS" | docker login ${HARBOR_DOMAIN} -u "$REG_USER" --password-stdin
+                              docker build -f Dockerfile.txt -t ${HARBOR_IMAGE}:${DOCKER_TAG} .
+                              docker push ${HARBOR_IMAGE}:${DOCKER_TAG}
+                            '''
+                        }
+                    }
+                }
+
+                stage('Update GitOps Local (GitLab → ArgoCD Local)') {
+                    steps {
+                        script {
+                            sh "rm -rf gitops-local"
+                            withCredentials([usernamePassword(
+                                credentialsId: GITLAB_CRED,
+                                usernameVariable: 'GL_USER',
+                                passwordVariable: 'GL_TOKEN'
+                            )]) {
+                                def repoUrl = GITLAB_MANIFEST_REPO.replace("https://", "")
+                                sh "git clone https://${GL_USER}:${GL_TOKEN}@${repoUrl} gitops-local"
+                                dir("gitops-local") {
+                                    sh '''
+                                      set -e
+                                      git config user.email "jenkins@defenselab.info"
+                                      git config user.name  "Jenkins Bot"
+
+                                      sed -i "s|tag:.*|tag: ${DOCKER_TAG}|" helm/values.yaml
+                                      sed -i "s|tag:.*|tag: ${DOCKER_TAG}|" helm/values-dr.yaml
+
+                                      git add helm/values.yaml helm/values-dr.yaml
+                                      git commit -m "dev: deploy ${DOCKER_TAG} to local & DR"
+                                      git push origin main
+                                    '''
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // =========================================================
+        // PHASE 2: QUALITY GATE
+        // =========================================================
+        stage('🛑 PHASE 2: QUALITY GATE') {
+            stages {
+                stage('QC Approval') {
+                    steps {
+                        input message: "QC đã test bản ${DOCKER_TAG} trên Local chưa? Approve để Release."
+                    }
+                }
+            }
+        }
+
+        // =========================================================
+        // PHASE 3: RELEASE & DR
+        // =========================================================
+        stage('🚀 PHASE 3: RELEASE & DR') {
+            stages {
+
+                stage('Promote Image to AWS ECR') {
+                    steps {
+                        withCredentials([usernamePassword(
+                            credentialsId: AWS_CRED,
+                            usernameVariable: 'AWS_ACCESS_KEY_ID',
+                            passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                        )]) {
+                            sh '''
+                              set -e
+                              export AWS_ACCESS_KEY_ID
+                              export AWS_SECRET_ACCESS_KEY
+                              export AWS_REGION=${AWS_REGION}
+
+                              aws ecr get-login-password --region ${AWS_REGION} \
+                                | docker login --username AWS --password-stdin ${ECR_ACCOUNT}.dkr.ecr.${AWS_REGION}.amazonaws.com
+
+                              docker tag ${HARBOR_IMAGE}:${DOCKER_TAG} ${ECR_IMAGE}:${DOCKER_TAG}
+                              docker push ${ECR_IMAGE}:${DOCKER_TAG}
+                            '''
+                        }
+                    }
+                }
+
+                stage('Deploy Production (GitHub → ArgoCD Cloud → EKS)') {
+                    steps {
+                        script {
+                            sh "rm -rf gitops-prod"
+                            withCredentials([usernamePassword(
+                                credentialsId: GITHUB_CRED,
+                                usernameVariable: 'GH_USER',
+                                passwordVariable: 'GH_TOKEN'
+                            )]) {
+                                def repoUrl = GITHUB_PROD_REPO.replace("https://", "")
+                                sh "git clone https://${GH_USER}:${GH_TOKEN}@${repoUrl} gitops-prod"
+                                dir("gitops-prod") {
+                                    sh '''
+                                      set -e
+                                      git config user.email "jenkins@defenselab.info"
+                                      git config user.name  "Jenkins Bot"
+
+                                      sed -i "s|tag:.*|tag: ${DOCKER_TAG}|" helm/values-prod.yaml
+
+                                      git add helm/values-prod.yaml
+                                      git commit -m "prod: deploy ${DOCKER_TAG} to EKS"
+                                      git push origin main
+                                    '''
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            sh "docker logout ${HARBOR_DOMAIN} || true"
+            sh "docker logout || true"
+            cleanWs()
+        }
+        success {
+            echo "🎉 SUCCESS: Version ${DOCKER_TAG} deployed via GitOps (Local, DR, EKS)"
+        }
+        failure {
+            echo "❌ PIPELINE FAILED – Check console log"
+        }
+    }
+}
